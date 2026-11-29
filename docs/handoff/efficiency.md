@@ -18,5 +18,8 @@ Written November 26 at Chip's request, from how the build actually spent tokens.
 6. **Coordinator stays lean.** Short status lines, no restating of reports, one tool call where one will do.
 7. **Commit early,** as now, so a limit stop costs a save and nothing more.
 
+## Paced mode (November 29)
+See CLAUDE.md "How work runs here". One agent at a time, clean breaks, self scheduled resumes, models by job.
+
 ## What does not change
 At least 3 independent check rounds per piece and 3 on the whole. Independent recomputation in the tester's own code. Real data runs. Adversarial review of the top flips.
