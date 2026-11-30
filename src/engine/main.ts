@@ -2,11 +2,10 @@ import { loadConfig } from '../config/env.ts';
 import { openDb } from '../store/db.ts';
 import { BlizzardClient, sleep } from '../blizzard/client.ts';
 import { Engine } from './engine.ts';
-import { syncEgLink } from '../datasets/eglink.ts';
-import { syncRecipes } from '../datasets/recipes.ts';
-import { dailyMaintenance } from './daily.ts';
+import { runDailySteps, startupFills } from './dailySteps.ts';
 import { startServer } from '../server/server.ts';
 import { rebuildIfRulesChanged } from './rebuild.ts';
+import { takeInstanceLock } from './instanceLock.ts';
 
 const POLL_MS = 2 * 60_000;
 let lastDailyFailure = 0;
@@ -17,11 +16,28 @@ async function main() {
   const noServer = process.argv.includes('--no-server');
   const log = (m: string) => console.log(`[${new Date().toISOString()}] ${m}`);
   const db = openDb(cfg.dataDir);
+  // One engine per data folder sends alerts. A second one (npm run once, a second --no-server run) still collects.
+  const lock = takeInstanceLock(cfg.dataDir);
+  if (lock.held) { process.on('exit', lock.release); for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => { lock.release(); process.exit(0); }); }
+  else log(`WARNING: another engine${lock.ownerPid ? ` (process ${lock.ownerPid})` : ''} already runs on this data folder. This one collects but sends no Discord alerts.`);
   const client = new BlizzardClient(cfg.clientId, cfg.clientSecret, cfg.region);
-  const engine = new Engine(client, db, { dataDir: cfg.dataDir, webhookUrl: cfg.discordWebhookUrl, devWebhookUrl: cfg.discordDevWebhookUrl, appUrl: `http://localhost:${cfg.port}`, log });
+  const engine = new Engine(client, db, { dataDir: cfg.dataDir, webhookUrl: lock.held ? cfg.discordWebhookUrl : null, devWebhookUrl: lock.held ? cfg.discordDevWebhookUrl : null, appUrl: `http://localhost:${cfg.port}`, log });
   log(`data in ${cfg.dataDir}`);
 
-  if (!noServer && !once) await startServer({ db, engine, client, port: cfg.port, dataDir: cfg.dataDir, log });
+  // `npm start` after `npm run setup`: setup already runs the engine in the background. Say so plainly instead of
+  // starting a second copy that then crashes on the busy port (Chip, November 30).
+  if (!noServer && !once && !lock.held) {
+    console.log(`Gold Finder is already running in the background${lock.ownerPid ? ` (process ${lock.ownerPid})` : ''}. Open http://localhost:${cfg.port}. Nothing else to start.`);
+    process.exit(0);
+  }
+  if (!noServer && !once) {
+    try { await startServer({ db, engine, client, port: cfg.port, dataDir: cfg.dataDir, log }); }
+    catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw e;
+      console.log(`Port ${cfg.port} is already in use by another program. Close it, or set PORT in .env to a free number, then start again.`);
+      process.exit(1);
+    }
+  }
 
   if (once) await engine.init();
   else await retry(() => engine.init(), 'house sync', log);
@@ -33,27 +49,15 @@ async function main() {
   // empty until the next hourly publish.
   try { await engine.detect(); } catch (e) { log(`startup detect failed: ${(e as Error).message}`); }
 
-  // Each daily step stands alone, so one failing source never blocks the others or the backup.
+  // Each daily step stands alone, so one failing source never blocks the others or the backup (src/engine/dailySteps.ts).
   const daily = async () => {
     if (!engine.dailyDue()) return;
-    const step = async (name: string, fn: () => Promise<string>) => {
-      try { log(`${name}: ${await fn()}`); return true; } catch (e) { log(`${name} failed, will retry next round: ${(e as Error).message}`); return false; }
-    };
-    const results = [
-      await step('eglink', async () => { const r = await syncEgLink(db, cfg.dataDir); return `${r.vendors} vendor rows, ${r.loot} loot rows, ${r.names} names, ${r.questItems} quest items from ${r.builds} builds`; }),
-      await step('recipes', async () => { const r = await syncRecipes(client, db, cfg.dataDir, log); return `${r.recipes} recipes, ${r.withThresholds} with skill thresholds`; }),
-      await step('vendor prices', async () => { const c = await engine.refreshCatalog(); return `${c.length} sell price changes`; }),
-      await step('maintenance', async () => JSON.stringify(dailyMaintenance(db, cfg.dataDir))),
-    ];
     // Mark done only when every step worked, otherwise the next round retries the whole set.
-    if (results.every(Boolean)) engine.markDaily();
+    if (await runDailySteps(engine, db, client, cfg.dataDir, log)) engine.markDaily();
     else lastDailyFailure = Date.now();
   };
-  // A dataset added by an update (trainers on November 20) fills on the first start, not up to a day later.
-  const trainers = db.prepare('SELECT COUNT(*) AS n FROM trainer_spells').get() as { n: number };
-  if (trainers.n === 0) {
-    try { const r = await syncEgLink(db, cfg.dataDir); log(`eglink on start: ${r.trainerSpells} trainer recipes`); } catch (e) { log(`eglink on start failed: ${(e as Error).message}`); }
-  }
+  // Datasets added by an update fill on the first start, not up to a day later.
+  await startupFills(engine, db, client, cfg.dataDir, log);
   await daily();
   for (;;) {
     const started = Date.now();

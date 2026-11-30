@@ -1,6 +1,7 @@
 import { money } from '../format/money.ts';
 import type { DB } from '../store/db.ts';
 import { ALERTS } from '../rules/thresholds.ts';
+import { PLAY_ALERTS_SETTING } from '../rules/flips.ts';
 import type { Play } from '../detectors/types.ts';
 
 const ALERTING = new Set(['vendor_dump', 'vendor_supply', 'underpriced', 'cross_house', 'sell_now']);
@@ -9,7 +10,7 @@ export const LABEL: Record<string, string> = {
   craft: 'Craft', sell_now: 'Sell what you hold', world_drop: 'World drop',
 };
 
-export interface AlertSettings { profitBar: number; quietStart: number; quietEnd: number; timeZone: string; enabled: Set<string> }
+export interface AlertSettings { profitBar: number; quietStart: number; quietEnd: number; timeZone: string; enabled: Set<string>; playAlerts: boolean }
 
 export function alertSettings(db: DB): AlertSettings {
   const get = (k: string) => (db.prepare('SELECT value FROM settings WHERE key = ?').get(k) as { value: string } | undefined)?.value;
@@ -19,6 +20,8 @@ export function alertSettings(db: DB): AlertSettings {
     quietEnd: Number(get('quiet_end') ?? ALERTS.quietEndHour),
     timeZone: get('time_zone') ?? 'America/Denver',
     enabled: new Set(JSON.parse(get('alert_detectors') ?? JSON.stringify([...ALERTING])) as string[]),
+    // Off by default since November 26: Discord carries only the best flips (src/flips/alerts.ts) unless Chip turns these on.
+    playAlerts: get(PLAY_ALERTS_SETTING) === '1',
   };
 }
 
@@ -56,12 +59,22 @@ export function formatAlert(plays: Play[], appUrl: string | null): string {
   return lines.join('\n').slice(0, 1990);
 }
 
-export async function sendDiscord(webhookUrl: string, content: string, fetchFn: typeof fetch = fetch): Promise<boolean> {
+/** A hung webhook must not hold the engine lock: after this long the post counts as failed and is retried next run. */
+export const DISCORD_TIMEOUT_MS = 15_000;
+
+export async function sendDiscord(webhookUrl: string, content: string, fetchFn: typeof fetch = fetch, timeoutMs = DISCORD_TIMEOUT_MS): Promise<boolean> {
+  const ctl = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<false>(resolve => { timer = setTimeout(() => { ctl.abort(); resolve(false); }, timeoutMs); });
   try {
-    const res = await fetchFn(webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content, allowed_mentions: { parse: [] } }) });
-    return res.ok;
+    const post = fetchFn(webhookUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content, allowed_mentions: { parse: [] } }), signal: ctl.signal })
+      .then(res => res.ok, () => false);
+    // Raced, so a fetch that ignores the abort signal still ends at the timeout.
+    return await Promise.race([post, timeout]);
   } catch {
     return false;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -69,6 +82,7 @@ export async function sendDiscord(webhookUrl: string, content: string, fetchFn: 
 export async function alertCycle(db: DB, webhookUrl: string | null, candidates: Play[], pinned: Set<number>, opts: { now?: number; fetchFn?: typeof fetch; appUrl?: string | null } = {}): Promise<{ sent: number; skipped: string | null }> {
   const now = opts.now ?? Date.now();
   const s = alertSettings(db);
+  if (!s.playAlerts) return { sent: 0, skipped: 'play alerts off' };
   const chosen = selectForAlert(db, candidates, pinned, s, now);
   if (chosen.length === 0) return { sent: 0, skipped: 'nothing new' };
   if (isQuiet(now, s)) return { sent: 0, skipped: 'quiet hours' };

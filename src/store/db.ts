@@ -182,6 +182,107 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX trainer_spells_name ON trainer_spells (name);
   `,
+  // 11. The flip engine (docs/flip-plan.md, approved by Chip November 24)
+  `
+  ALTER TABLE items ADD COLUMN bonding INTEGER;          -- game table ItemSparse.Bonding: 0 none, 1 pickup, 2 equip, 3 use, 4 quest
+  ALTER TABLE items ADD COLUMN stack_size INTEGER;       -- ItemSparse.Stackable
+  ALTER TABLE items ADD COLUMN vendor_stack INTEGER;     -- units per vendor purchase (vials come 5 at a time)
+  ALTER TABLE items ADD COLUMN data_source TEXT;         -- forever | classic1x | wago: where name, prices and binding came from
+  ALTER TABLE recipes ADD COLUMN spell_id INTEGER;
+  ALTER TABLE recipes ADD COLUMN cast_ms INTEGER;
+  ALTER TABLE recipes ADD COLUMN cooldown_ms INTEGER;
+  ALTER TABLE recipes ADD COLUMN cooldown_category INTEGER; -- shared cooldown (transmutes share one)
+  ALTER TABLE recipes ADD COLUMN random_yield INTEGER NOT NULL DEFAULT 0; -- yield not proven: kept out of the ranking
+  ALTER TABLE recipes ADD COLUMN live INTEGER NOT NULL DEFAULT 1;          -- product and every reagent exist in Forever
+  ALTER TABLE recipes ADD COLUMN kind TEXT NOT NULL DEFAULT 'profession';   -- profession | conversion
+  ALTER TABLE recipes ADD COLUMN source TEXT;            -- wago | blizzard | both
+  ALTER TABLE recipes ADD COLUMN disagreement TEXT;      -- what the two sources disagree on, null when they agree
+  ALTER TABLE item_stats ADD COLUMN sweep_high INTEGER;  -- highest unit price judged bought since the last publish
+  ALTER TABLE item_stats ADD COLUMN sold_units INTEGER;  -- units judged sold since the last publish, current rules
+  ALTER TABLE item_stats ADD COLUMN new_near_floor INTEGER; -- new units posted at or under 1.1 times the floor
+  CREATE TABLE listing_seen (
+    house_id INTEGER NOT NULL, kind TEXT NOT NULL, listing_id INTEGER NOT NULL,
+    item_id INTEGER NOT NULL, first_seen INTEGER NOT NULL, first_time_left TEXT NOT NULL,
+    PRIMARY KEY (house_id, kind, listing_id)
+  );
+  CREATE TABLE flips (
+    key TEXT PRIMARY KEY,             -- family:sellHouse:item[:recipe], stable across publishes
+    kind TEXT NOT NULL,               -- craft | flip (green or blue card)
+    family TEXT NOT NULL,
+    house_id INTEGER,                 -- the house it sells on, null when it sells to a vendor
+    item_id INTEGER NOT NULL,
+    recipe_id INTEGER,
+    state TEXT NOT NULL,              -- new | live | fading | gone
+    rank INTEGER,
+    expected_profit INTEGER NOT NULL,
+    risk TEXT NOT NULL,               -- low | medium | high
+    detail TEXT NOT NULL,             -- JSON Flip
+    first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, data_at INTEGER NOT NULL, gone_at INTEGER
+  );
+  CREATE INDEX flips_state ON flips (state, rank);
+  CREATE TABLE flip_history (at INTEGER NOT NULL, key TEXT NOT NULL, expected_profit INTEGER NOT NULL, per_item INTEGER NOT NULL, units INTEGER NOT NULL, PRIMARY KEY (at, key));
+  CREATE TABLE flip_runs (at INTEGER PRIMARY KEY, data_at INTEGER NOT NULL, ms INTEGER NOT NULL, complete INTEGER NOT NULL, report TEXT NOT NULL);
+  `,
+  // 12. Where a recipe is learned from an item: linked by id through the game's ItemEffect table, never by name
+  `
+  ALTER TABLE recipes ADD COLUMN teach_item_id INTEGER;     -- the plans, pattern or recipe item that teaches it
+  ALTER TABLE recipes ADD COLUMN teach_skill INTEGER;       -- ItemSparse.RequiredSkillRank of that item
+  ALTER TABLE recipes ADD COLUMN learn_source TEXT;         -- trainer_alliance | trainer_horde_only | item | auto | yellow
+  `,
+  // 13. Sales counted as events (listings bought), so the cautious estimate never mistakes one big stack for many buyers
+  `
+  ALTER TABLE item_stats ADD COLUMN sold_events INTEGER;
+  `,
+  // 14. Every flip alert sent to Discord, so the Good and Amazing bars can be tuned (Chip, November 26)
+  `
+  CREATE TABLE flip_alerts (
+    key TEXT NOT NULL,                -- the flip key, as in flips
+    at INTEGER NOT NULL,              -- when the alert was sent
+    tier TEXT NOT NULL,               -- good | amazing
+    expected_profit INTEGER NOT NULL, -- copper, expected overnight at the best amount
+    per_item INTEGER NOT NULL,        -- copper profit per item
+    units INTEGER NOT NULL,           -- the best amount
+    data_at INTEGER NOT NULL,         -- the publish time the flip was computed from
+    item_id INTEGER,                  -- the product, for the review of whether it sold near the claim
+    house_id INTEGER,                 -- the house it sells on, null when it sells to a vendor
+    claim_price INTEGER,              -- copper per item the flip claimed it sells at, before the cut
+    PRIMARY KEY (key, at)
+  );
+  CREATE INDEX flip_alerts_at ON flip_alerts (at);
+  `,
+  // 15. Claim before send (refresh round 1 finding A): a row is written pending in the same transaction as the repeat
+  // check, then marked sent or failed, so two overlapping runs never send one flip twice and a failed post is retried
+  `
+  ALTER TABLE flip_alerts ADD COLUMN status TEXT NOT NULL DEFAULT 'sent'; -- pending | sent | failed | resent
+  `,
+  // 16. Who owns a pending claim, so a second process never mistakes the first's in flight rows for orphans
+  `
+  ALTER TABLE flip_alerts ADD COLUMN owner TEXT;   -- "pid:token" of the process sending it; null on old rows
+  ALTER TABLE flip_alerts ADD COLUMN beat INTEGER; -- last heartbeat of that process, ms
+  `,
+  // 17. Who did what (phase 2, the ledger): "I did this" on a flip and "Sold" linked to it, each with the username
+  `
+  CREATE TABLE user_actions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    action TEXT NOT NULL,             -- did | sold
+    did_id INTEGER,                   -- sold: the "did" row it sells from; null on did rows
+    flip_key TEXT NOT NULL,           -- the flip key, as in flips
+    username TEXT NOT NULL,
+    at INTEGER NOT NULL,              -- epoch ms
+    units INTEGER NOT NULL,
+    expected_cost INTEGER,            -- did: copper, copied from the flip at that moment for these units
+    expected_profit INTEGER,          -- did: copper, copied from the flip at that moment for these units
+    received INTEGER,                 -- sold: copper received, after the cut
+    item_id INTEGER, name TEXT, kind TEXT, house_id INTEGER -- did: what the flip was, so history survives the flip going
+  );
+  CREATE INDEX user_actions_user ON user_actions (username, at);
+  CREATE INDEX user_actions_did ON user_actions (did_id);
+  `,
+  // 18. The inbox event an "I did this" came from online, so a Sold saved before it applied finds it by that name
+  `
+  ALTER TABLE user_actions ADD COLUMN event TEXT; -- did: the inbox event name (events/<ms>-<hex>.json); null locally
+  CREATE INDEX user_actions_event ON user_actions (event);
+  `,
 ];
 
 export function openDb(dataDir: string, file = 'wowf.db'): DB {

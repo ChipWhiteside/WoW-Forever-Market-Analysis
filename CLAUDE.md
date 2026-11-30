@@ -41,3 +41,10 @@ Data lives outside the repo in `DATA_DIR` (default `~/.wowf-gold-finder`). Never
 
 ## Writing style for anything Chip reads
 Short sentences, active voice, no em dashes or hyphens in prose.
+
+## How work runs here: paced mode (Chip, November 29)
+1. Work in chunks: one build, one fix round or one test round per chunk. One agent at a time, never parallel.
+2. Every chunk ends with a clean break: work committed and pushed, `docs/HANDOFF.md` updated with what is done and the exact next chunk, briefs and findings in files.
+3. Then continue on your own: schedule the next chunk after a short gap (send_later). After a usage limit stop, schedule the restart for a few minutes after the reset time the error states. Do not wait for Chip unless a decision is his (money, removing agreed things, protected paths beyond an approved feature).
+4. Models by job: the strongest model for planning, design, development and the final test round of each piece; a cheaper model for running tests, recompute scripts, confirmation checks, docs and applying reviewed fixes.
+5. Token habits: fresh agents per round (never resume one past about 150k tokens), briefs and findings in files, reports of 300 words at most, testers reuse the previous round's scripts, test rounds target what changed.

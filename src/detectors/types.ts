@@ -31,7 +31,42 @@ export interface Demand { unitsPerDay: number; hours: number; snapshots: number;
   /** average sold price over the last 24 hours only, so a market that moved is read at today's level */
   recentSoldPrice?: number | null; recentSales?: number;
   /** hourly floor's standard deviation over its mean, 3 days */
-  floorCv?: number | null }
+  floorCv?: number | null;
+  /** cautious units sold a day: the 95 percent one sided lower bound of the sale event count, times units per event,
+   * over hours watched, so few sales give a low number. null under 6 hours watched (never projected). */
+  lowPerDay?: number | null;
+  /** new units other sellers posted at or under 1.1 times the floor, per day (all new units for older rows). Reposts
+   * count: a seller who pulls a stack and posts it again adds it here and to pulledPerDay. */
+  newPerDay?: number;
+  /** units within 1.1 times the floor that left without being bought (cancelled, expired, pulled to post again), per
+   * day. newPerDay minus this is the net growth of the queue near the floor. */
+  pulledPerDay?: number;
+  /** highest unit price judged bought at the latest publish (the last hour), null when nothing was bought */
+  sweepHigh?: number | null;
+  /** lowest hourly floor in the last 3 days */
+  low3d?: number | null;
+  /** sale events expected to be pulls of the front listing read as sales (P15, commodities), taken off the event bound */
+  pullEvents?: number;
+  /** hourly sold units over every watched publish, zero hours included: mean per hour and standard deviation per publish */
+  hourlyMean?: number;
+  hourlySd?: number | null;
+  /** hours watched behind hourlyMean and hourlySd (the item's kind) */
+  hourlyHours?: number;
+  /** the whole front at the floor was replaced in every watched hour (one seller pulling and posting again reads as
+   * sales); lowPerDay is null then and lowNote says why */
+  frontReplacedHourly?: boolean;
+  lowNote?: string;
+  /** deep commodity hours whose units judged sold may be a same hour repost (repricedRow): the floor fell and about as
+   * many units came back near it. lowPerDay counts them as 0 sold; unitsPerDay keeps them (B50). */
+  repricedHours?: number;
+  /** unitsPerDay less the units those expected pulls add: the middle estimate with the known leak taken out */
+  netPerDay?: number;
+  /** units judged sold in the window, the sale events behind them (buyers: a run of stacks is one), and units per event */
+  soldUnits?: number;
+  saleEvents?: number;
+  unitsPerEvent?: number | null;
+  /** hours of differenced publishes behind these numbers (the same as `hours`) */
+  hoursWatched?: number }
 
 /** Why people buy an item: quests that require it and recipes that use it. */
 export interface Driver { quests: number; questTitle: string | null; questAmount: number | null; questLevel: number | null; recipes: number; recipeNames: string[]; professions: string[] }
