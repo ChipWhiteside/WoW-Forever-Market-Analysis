@@ -24,7 +24,20 @@ async function main() {
   const engine = new Engine(client, db, { dataDir: cfg.dataDir, webhookUrl: lock.held ? cfg.discordWebhookUrl : null, devWebhookUrl: lock.held ? cfg.discordDevWebhookUrl : null, appUrl: `http://localhost:${cfg.port}`, log });
   log(`data in ${cfg.dataDir}`);
 
-  if (!noServer && !once) await startServer({ db, engine, client, port: cfg.port, dataDir: cfg.dataDir, log });
+  // `npm start` after `npm run setup`: setup already runs the engine in the background. Say so plainly instead of
+  // starting a second copy that then crashes on the busy port (Chip, November 30).
+  if (!noServer && !once && !lock.held) {
+    console.log(`Gold Finder is already running in the background${lock.ownerPid ? ` (process ${lock.ownerPid})` : ''}. Open http://localhost:${cfg.port}. Nothing else to start.`);
+    process.exit(0);
+  }
+  if (!noServer && !once) {
+    try { await startServer({ db, engine, client, port: cfg.port, dataDir: cfg.dataDir, log }); }
+    catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw e;
+      console.log(`Port ${cfg.port} is already in use by another program. Close it, or set PORT in .env to a free number, then start again.`);
+      process.exit(1);
+    }
+  }
 
   if (once) await engine.init();
   else await retry(() => engine.init(), 'house sync', log);
