@@ -203,6 +203,10 @@ export async function cloudRun(opts: CloudRunOptions): Promise<CloudRunResult> {
         result.daily = ok ? 'ok' : 'failed';
         if (ok) engine.markDaily();
       }
+      // Rerun the flips on the fresh datasets before publishing again: on a brand new install the first flips ran
+      // before any recipe existed and came out incomplete (Chip's first online run, November 30). The alert repeat
+      // rule keeps this from sending anything twice.
+      await engine.detect();
       await publish();
     }
     // Raw beyond the window goes every cycle, not only with the daily maintenance, so the cache stays small.

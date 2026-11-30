@@ -365,3 +365,16 @@ describe('cloud cycle: an uncaught error in the public log', () => {
     expect(publicError('boom')).toBe('cloud cycle failed: string: boom');
   });
 });
+
+describe('a brand new install', () => {
+  it('reruns the flips after the first dataset fill, so the first published run is not left incomplete (November 30)', async () => {
+    const c = cloud();
+    let filled = false;
+    const r = await c.run({ fills: async () => { filled = true; } });
+    expect(r.restoredFrom).toBe('fresh');
+    expect(filled).toBe(true);
+    const db = await c.stored();
+    const runs = db.prepare('SELECT at FROM flip_runs ORDER BY at').all() as Array<{ at: number }>;
+    expect(runs.length).toBeGreaterThanOrEqual(2); // once before the fill, once after it
+  });
+});
