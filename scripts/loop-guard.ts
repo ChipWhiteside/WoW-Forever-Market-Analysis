@@ -2,8 +2,11 @@
  * Plain code guardrails for the overnight loop. The agents call these; they never decide them.
  *   window             exit 0 inside the night window (default 1am to 5am local), exit 3 outside it
  *   protected <base>   list changed files between <base> and HEAD that touch protected paths, exit 4 if any
+ *   game               exit 5 while a game from GAME_PROCESSES runs (Chip plays, nothing else runs), exit 0 otherwise
  */
 import { execSync } from 'node:child_process';
+import { loadDotEnv } from '../src/config/env.ts';
+import { runningGame } from '../src/engine/gameGuard.ts';
 
 const PROTECTED = [/^src\/rules\//, /^src\/store\/db\.ts$/, /^src\/alerts\//, /^\.env/, /^scripts\/loop-guard\.ts$/, /^scripts\/watchdog\.ts$/, /^\.claude\//, /^src\/datasets\/.*SOURCES/, /^docs\/page-contracts\.md$/, /^tests\/unit\/page-contracts\.test\.ts$/];
 
@@ -19,7 +22,12 @@ if (cmd === 'window') {
   const hits = files.filter(f => PROTECTED.some(p => p.test(f)));
   if (hits.length) { console.log(`protected paths touched, proposal only:\n${hits.join('\n')}`); process.exit(4); }
   console.log(`no protected paths in ${files.length} changed files`);
+} else if (cmd === 'game') {
+  loadDotEnv();
+  const g = runningGame();
+  console.log(g ? `${g} is running. Exiting without doing anything.` : 'no game running');
+  process.exit(g ? 5 : 0);
 } else {
-  console.log('usage: loop-guard window | protected <base>');
+  console.log('usage: loop-guard window | protected <base> | game');
   process.exit(2);
 }

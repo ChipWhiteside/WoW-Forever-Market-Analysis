@@ -72,3 +72,7 @@ Refresh button on the Flips page, quiet hourly collection, Discord alerts only f
 
 ## Phase 2 complete, November 27
 Built, three independent test rounds, a final whole system round (online simulation and local mode in a browser) and a polish pass. 497 tests pass. Deploy steps: docs/setup-online.md. Use: docs/flips-tutorial.md.
+
+## Game guard, December 2
+Chip: nothing from this project runs on his PC while he plays a game like Valorant. Done in `src/engine/gameGuard.ts`: the engine stops itself within 15 s of a listed game starting, the restart loop made by `npm run setup` never starts node while one runs (checks every 30 s), and `/nightly` exits via `loop-guard game`. List in `GAME_PROCESSES` (default Valorant). Ledger rows GG1 to GG5. 503 tests pass.
+Next, Chip on his PC: `git pull`, rerun `npm run setup` (regenerates `scripts/run-engine.cmd`), then confirm GG1 and GG3 with a Valorant match open.

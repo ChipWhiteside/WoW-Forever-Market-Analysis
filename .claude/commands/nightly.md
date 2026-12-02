@@ -4,6 +4,7 @@ description: The overnight improvement loop for Gold Finder. Run by a Claude des
 You are the master of the Gold Finder overnight loop. You never write code yourself. Follow these steps exactly.
 
 1. Run `npx tsx scripts/loop-guard.ts window`. If it exits non zero, stop now and do nothing else. This prevents daytime catch up runs.
+   Then run `npx tsx scripts/loop-guard.ts game`. If it exits non zero, Chip is playing a game: stop now and do nothing else. Run it again before each agent call in steps 3 and 5; on a non zero exit, revert any unmerged loop branch (`git checkout main && git branch -D loop/I-<n>`), write a one line CHANGELOG note, and stop for the night.
 2. `git checkout main && git pull --ff-only` if a remote exists. Run `npm test`. If main is already failing, file that as the top issue and do not start any other.
 3. Use the `auditor` agent. It files issues into `docs/issues.md`.
 4. Pick at most **2** open issues for tonight, most valuable first, skipping any marked `touches_protected: yes` (append those to `docs/CHANGELOG.md` as proposals for Chip instead) and any marked `needs Chip`.

@@ -12,6 +12,7 @@ import { PROJECT_ROOT, loadDotEnv } from '../src/config/env.ts';
 import { BlizzardClient } from '../src/blizzard/client.ts';
 import { HouseIndex } from '../src/blizzard/contracts.ts';
 import { sendDiscord } from '../src/alerts/discord.ts';
+import { engineLoopCmd, gameProcesses } from '../src/engine/gameGuard.ts';
 
 const say = (m: string) => console.log(m);
 const ok = (m: string) => console.log(`  OK    ${m}`);
@@ -40,6 +41,7 @@ async function main() {
   const lines = [`BLIZZARD_CLIENT_ID=${id}`, `BLIZZARD_CLIENT_SECRET=${secret}`, `DISCORD_WEBHOOK_URL=${hook}`, `DISCORD_DEV_WEBHOOK_URL=${devHook}`];
   if (process.env.DATA_DIR) lines.push(`DATA_DIR=${process.env.DATA_DIR}`);
   if (process.env.PORT) lines.push(`PORT=${process.env.PORT}`);
+  if (process.env.GAME_PROCESSES) lines.push(`GAME_PROCESSES=${process.env.GAME_PROCESSES}`);
   writeFileSync(envPath, lines.join('\n') + '\n', { mode: 0o600 });
   ok('.env written (ignored by git)');
 
@@ -74,9 +76,9 @@ function registerAutostart() {
   mkdirSync(logDir, { recursive: true });
   const os = platform();
   if (os === 'win32') {
-    // A restart loop in a .cmd, launched hidden by a .vbs.
+    // A restart loop in a .cmd, launched hidden by a .vbs. It never starts node while a listed game runs.
     const cmd = join(PROJECT_ROOT, 'scripts', 'run-engine.cmd');
-    writeFileSync(cmd, `@echo off\r\ncd /d "${PROJECT_ROOT}"\r\n:loop\r\n"${node}" "${cli}" "${main}" >> "${join(logDir, 'engine.log')}" 2>&1\r\ntimeout /t 15 /nobreak > nul\r\ngoto loop\r\n`);
+    writeFileSync(cmd, engineLoopCmd({ projectRoot: PROJECT_ROOT, node, cli, main, log: join(logDir, 'engine.log'), games: gameProcesses() }));
     const vbs = join(PROJECT_ROOT, 'scripts', 'run-engine-hidden.vbs');
     writeFileSync(vbs, `CreateObject("Wscript.Shell").Run """${cmd}""", 0, False\r\n`);
     // The Startup folder runs at every logon and needs no admin rights. Task Scheduler logon tasks do.
@@ -90,6 +92,8 @@ function registerAutostart() {
     try { execSync(`powershell -NoProfile -Command "${ps}"`, { stdio: 'ignore' }); } catch { /* none running */ }
     spawn('wscript.exe', [vbs], { detached: true, stdio: 'ignore' }).unref();
     ok(`starts at every login from your Startup folder, restarts itself if it stops. Logs: ${join(logDir, 'engine.log')}`);
+    const games = gameProcesses();
+    ok(games.length ? `pauses completely while any of these run: ${games.join(', ')} (GAME_PROCESSES in .env)` : 'game guard off (GAME_PROCESSES=none)');
   } else if (os === 'darwin') {
     const plist = join(homedir(), 'Library', 'LaunchAgents', 'com.wowf.goldfinder.plist');
     writeFileSync(plist, `<?xml version="1.0" encoding="UTF-8"?>

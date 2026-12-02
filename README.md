@@ -52,6 +52,8 @@ For each channel: Edit Channel, Integrations, Webhooks, New Webhook, Copy Webhoo
 
 Your PC must be on for history to be recorded. Any hour it is off is gone for good, and the Health page shows the gaps.
 
+**Game guard.** While Valorant runs, nothing from Gold Finder runs. The engine and the app at localhost stop within 15 seconds of the game starting, the nightly loop exits, and the restart loop only checks every 30 seconds whether the game closed. Gold Finder starts again by itself after you quit. Hours missed while you play are gone, like hours the PC is off. To guard other games, list their process names (Task Manager, Details tab) in `.env` as `GAME_PROCESSES=VALORANT-Win64-Shipping.exe,VALORANT.exe,OtherGame.exe`, then rerun `npm run setup`. `npx tsx scripts/loop-guard.ts game` shows whether a guarded game is running right now.
+
 ## Overnight improvement loop, optional, five minutes
 1. In the Claude desktop app, create a scheduled task in this project folder, daily at 1:00am, with the prompt `/nightly`.
 2. Turn on Keep computer awake in the Claude desktop app, and leave it open overnight.

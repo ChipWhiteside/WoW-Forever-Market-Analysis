@@ -229,3 +229,14 @@ Supabase is out (Chip, November 27). Rows P2C, C1, C2 and C4 above describe the 
 | G22 | **Missing DATA_KEY on Vercel fails closed and says so.** Every call answers 500 `The site is missing DATA_KEY; see setup guide`, with no GitHub call | Proven in the bundle | `tests/e2e/vercel-build.test.ts` |
 | G23 | **A Sold names its "I did this" by event.** A pending did keeps its inbox event name on its row (`user_actions.event`); the site saves a Sold on a guessed row id as `/api/ledger/<ms>-<hex>/sold`. When an earlier write is refused and ids shift, the Sold still finds its own did, and a Sold whose did was refused is refused with that reason in the Ledger | Proven in tests | `tests/unit/phase2-vercel.test.ts` |
 | G24 | **The collect job needs only `contents: write`.** It calls releases, contents and git refs; checkout reads with the same token and the cache action has its own. `actions: read` dropped | Assumption from the workflow docs; first run online | First run online |
+
+## Game guard, December 2, 2026
+Chip: nothing from this project runs on his PC while he plays a game like Valorant.
+
+| ID | Belief | Status | Settled by |
+| --- | --- | --- | --- |
+| GG1 | **The restart loop never starts node while a listed game runs.** `scripts/run-engine.cmd` checks each name with `tasklist /FI` before starting node and otherwise sleeps 30 s | Proven in tests for the generated file. Not yet run on Windows | `tests/unit/game-guard.test.ts`; on Chip's PC: rerun `npm run setup`, start Valorant, Task Manager shows no node.exe |
+| GG2 | **The engine stops itself within 15 s of a game starting**, giving a poll round in progress up to 60 s | Drilled on Linux with a fake game process: stopped 5 s after it started, mid dataset download, exit 0; a start with the game already running waited and did no work. Not yet run on Windows | Chip's PC: engine.log shows "VALORANT-Win64-Shipping.exe started. Stopping Gold Finder" |
+| GG3 | **Valorant's game process is `VALORANT-Win64-Shipping.exe`** (launcher stub `VALORANT.exe`). The Riot client and Vanguard (`vgc.exe`) run without the game and are not listed | Assumption from memory, unverified | Chip: Task Manager, Details tab, with a match running; or `npx tsx scripts/loop-guard.ts game` exits 5 |
+| GG4 | **tasklist `/FO CSV /NH` puts the quoted image name first on each line** | Assumption, unverified on this project's Windows | `npx tsx scripts/loop-guard.ts game` on Chip's PC |
+| GG5 | **The nightly loop exits while a game runs** (`loop-guard game`, exit 5, checked at start and before each agent call) | Proven for the exit code on Linux with a fake list; not drilled | `.claude/commands/nightly.md` step 1 |

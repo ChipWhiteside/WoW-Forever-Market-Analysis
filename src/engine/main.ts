@@ -6,6 +6,7 @@ import { runDailySteps, startupFills } from './dailySteps.ts';
 import { startServer } from '../server/server.ts';
 import { rebuildIfRulesChanged } from './rebuild.ts';
 import { takeInstanceLock } from './instanceLock.ts';
+import { ENGINE_CHECK_MS, gameProcesses, runningGame } from './gameGuard.ts';
 
 const POLL_MS = 2 * 60_000;
 let lastDailyFailure = 0;
@@ -15,6 +16,13 @@ async function main() {
   const once = process.argv.includes('--once');
   const noServer = process.argv.includes('--no-server');
   const log = (m: string) => console.log(`[${new Date().toISOString()}] ${m}`);
+  // Game guard (src/engine/gameGuard.ts): never start work while a listed game runs. The restart loop from
+  // npm run setup already waits before starting node; this covers a loop made by an older setup.
+  const games = once ? [] : gameProcesses();
+  for (let g = runningGame(games), said = false; g; g = runningGame(games)) {
+    if (!said) { log(`${g} is running. Waiting for it to close before starting.`); said = true; }
+    await sleep(ENGINE_CHECK_MS * 2);
+  }
   const db = openDb(cfg.dataDir);
   // One engine per data folder sends alerts. A second one (npm run once, a second --no-server run) still collects.
   const lock = takeInstanceLock(cfg.dataDir);
@@ -23,6 +31,7 @@ async function main() {
   const client = new BlizzardClient(cfg.clientId, cfg.clientSecret, cfg.region);
   const engine = new Engine(client, db, { dataDir: cfg.dataDir, webhookUrl: lock.held ? cfg.discordWebhookUrl : null, devWebhookUrl: lock.held ? cfg.discordDevWebhookUrl : null, appUrl: `http://localhost:${cfg.port}`, log });
   log(`data in ${cfg.dataDir}`);
+  if (games.length) watchForGames(games, engine, log);
 
   // `npm start` after `npm run setup`: setup already runs the engine in the background. Say so plainly instead of
   // starting a second copy that then crashes on the busy port (Chip, November 30).
@@ -67,6 +76,23 @@ async function main() {
     await sleep(Math.max(5_000, POLL_MS - (Date.now() - started)));
   }
   db.close();
+}
+
+/**
+ * Stop the whole engine (server included) as soon as a listed game starts. A poll round in progress gets up to a
+ * minute to finish its database writes and alert posts; daily steps just stop and rerun later, they are marked done
+ * only when every step worked. The restart loop then waits for the game to close.
+ */
+function watchForGames(games: string[], engine: Engine, log: (m: string) => void) {
+  const timer = setInterval(async () => {
+    const g = runningGame(games);
+    if (!g) return;
+    clearInterval(timer);
+    log(`${g} started. Stopping Gold Finder until it closes.`);
+    const until = Date.now() + 60_000;
+    while (engine.busy && Date.now() < until) await sleep(500);
+    process.exit(0);
+  }, ENGINE_CHECK_MS);
 }
 
 async function retry(fn: () => Promise<void>, what: string, log: (m: string) => void) {
